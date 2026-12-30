@@ -1,8 +1,9 @@
 import './style.css';
-import { DEFAULT_EVOLUTION_OPTIONS, Trainer } from './evolution';
-import { createActivationSnapshot } from './nn';
+import { DEFAULT_EVOLUTION_OPTIONS, GenerationStats } from './evolution';
+import { Genome, createActivationSnapshot, createRandomGenome } from './nn';
 import { renderChart, renderNetwork, renderSimulation } from './render';
-import { Ball, DEFAULT_CONFIG, SimConfig, createBalls, stepSimulation } from './sim';
+import { Ball, DEFAULT_CONFIG, SimConfig, createBalls, mulberry32, stepSimulation } from './sim';
+import type { WorkerInMessage, WorkerOutMessage } from './trainer.worker';
 
 const simCanvas = document.getElementById('sim-canvas') as HTMLCanvasElement;
 const simCtx = simCanvas.getContext('2d')!;
@@ -44,7 +45,6 @@ const statAvg = document.getElementById('stat-avg') as HTMLSpanElement;
 const statNow = document.getElementById('stat-now') as HTMLSpanElement;
 
 let config: SimConfig = { ...DEFAULT_CONFIG };
-const trainer = new Trainer(config);
 let displaySeed = 12345;
 let displayBalls: Ball[] = createBalls(config, displaySeed);
 let selectedBallIndex = 0;
@@ -52,14 +52,49 @@ let currentGap = 0;
 let running = true;
 const snapshot = createActivationSnapshot();
 
+// Latest best genome received from the training Web Worker
+let bestGenome: Genome = createRandomGenome(mulberry32(42));
+let generation = 0;
+let bestFitness = 0;
+let avgFitness = 0;
+let history: GenerationStats[] = [];
+
+const worker = new Worker(new URL('./trainer.worker.ts', import.meta.url), {
+  type: 'module',
+});
+
+function postToWorker(msg: WorkerInMessage): void {
+  worker.postMessage(msg);
+}
+
+worker.onmessage = (ev: MessageEvent<WorkerOutMessage>) => {
+  const msg = ev.data;
+  if (msg.type === 'generation') {
+    generation = msg.generation;
+    bestFitness = msg.bestFitness;
+    avgFitness = msg.avgFitness;
+    bestGenome = { weights: msg.bestWeights };
+    history = msg.history;
+    updateStatsUI();
+    renderChart(chartCtx, history);
+  }
+};
+
+function syncTurboState(): void {
+  postToWorker({
+    type: 'setTurbo',
+    enabled: running && speedSelect.value === 'turbo',
+  });
+}
+
 function updateSelectedTitle(): void {
   nnTitle.textContent = `Brein van bal #${selectedBallIndex}`;
 }
 
 function updateStatsUI(): void {
-  statGen.textContent = String(trainer.generation);
-  statBest.textContent = `${trainer.bestFitness.toFixed(1)} px`;
-  statAvg.textContent = `${trainer.avgFitness.toFixed(1)} px`;
+  statGen.textContent = String(generation);
+  statBest.textContent = `${bestFitness.toFixed(1)} px`;
+  statAvg.textContent = `${avgFitness.toFixed(1)} px`;
   statNow.textContent = `${currentGap.toFixed(1)} px`;
 }
 
@@ -100,12 +135,15 @@ simCanvas.addEventListener('click', (ev) => {
 btnPlay.addEventListener('click', () => {
   running = !running;
   btnPlay.textContent = running ? 'Pauze' : 'Start';
+  syncTurboState();
+});
+
+speedSelect.addEventListener('change', () => {
+  syncTurboState();
 });
 
 btnNextGen.addEventListener('click', () => {
-  trainer.stepGeneration();
-  updateStatsUI();
-  renderChart(chartCtx, trainer.history);
+  postToWorker({ type: 'stepOnce' });
 });
 
 btnNewLayout.addEventListener('click', () => {
@@ -113,13 +151,15 @@ btnNewLayout.addEventListener('click', () => {
 });
 
 btnReset.addEventListener('click', () => {
-  trainer.reset(Date.now());
+  postToWorker({ type: 'reset', seed: Date.now() });
   resetDisplayBalls(true);
-  updateStatsUI();
-  renderChart(chartCtx, trainer.history);
 });
 
 function updateControlLabels(): void {
+  const currentMax = Number(ballCountInput.max) || 100;
+  if (config.ballCount > currentMax) {
+    ballCountInput.max = String(config.ballCount);
+  }
   ballCountInput.value = String(config.ballCount);
   ballCountNum.value = String(config.ballCount);
   radiusVal.textContent = `${config.ballRadius} px`;
@@ -140,67 +180,81 @@ function applyPhysicsToDisplayBalls(): void {
   }
 }
 
-function setBallCount(raw: number): void {
-  const clamped = Math.max(2, Math.min(100, Math.round(raw || 2)));
+function setBallCount(raw: number, fromNumberInput: boolean): void {
+  const clamped = Math.max(2, Math.round(raw || 2));
+  if (fromNumberInput) {
+    // Let the number input control the slider's maximum directly (no artificial cap at 100)
+    ballCountInput.max = String(clamped);
+  }
   config = { ...config, ballCount: clamped };
-  trainer.setConfig(config);
+  postToWorker({ type: 'setConfig', config });
   updateControlLabels();
   resetDisplayBalls(true);
 }
 
 ballCountInput.addEventListener('input', () => {
-  setBallCount(Number(ballCountInput.value));
+  setBallCount(Number(ballCountInput.value), false);
 });
 
 ballCountNum.addEventListener('change', () => {
-  setBallCount(Number(ballCountNum.value));
+  setBallCount(Number(ballCountNum.value), true);
 });
 
 radiusInput.addEventListener('input', () => {
   config = { ...config, ballRadius: Number(radiusInput.value) };
-  trainer.setConfig(config);
+  postToWorker({ type: 'setConfig', config });
   applyPhysicsToDisplayBalls();
   updateControlLabels();
 });
 
 forceInput.addEventListener('input', () => {
   config = { ...config, maxForce: Number(forceInput.value) };
-  trainer.setConfig(config);
+  postToWorker({ type: 'setConfig', config });
   updateControlLabels();
 });
 
 massInput.addEventListener('input', () => {
   config = { ...config, mass: Number(massInput.value) };
-  trainer.setConfig(config);
+  postToWorker({ type: 'setConfig', config });
   applyPhysicsToDisplayBalls();
   updateControlLabels();
 });
 
 dragInput.addEventListener('input', () => {
   config = { ...config, drag: Number(dragInput.value) };
-  trainer.setConfig(config);
+  postToWorker({ type: 'setConfig', config });
   updateControlLabels();
 });
 
 turnInput.addEventListener('input', () => {
   config = { ...config, maxTurnRate: Number(turnInput.value) };
-  trainer.setConfig(config);
+  postToWorker({ type: 'setConfig', config });
   updateControlLabels();
 });
 
 mutScaleInput.addEventListener('input', () => {
-  trainer.setMutation(Number(mutRateInput.value), Number(mutScaleInput.value));
+  postToWorker({
+    type: 'setMutation',
+    rate: Number(mutRateInput.value),
+    scale: Number(mutScaleInput.value),
+  });
   updateControlLabels();
 });
 
 mutRateInput.addEventListener('input', () => {
-  trainer.setMutation(Number(mutRateInput.value), Number(mutScaleInput.value));
+  postToWorker({
+    type: 'setMutation',
+    rate: Number(mutRateInput.value),
+    scale: Number(mutScaleInput.value),
+  });
   updateControlLabels();
 });
 
 btnDefaults.addEventListener('click', () => {
   config = { ...DEFAULT_CONFIG };
+  ballCountInput.max = '100';
   ballCountInput.value = String(config.ballCount);
+  ballCountNum.value = String(config.ballCount);
   radiusInput.value = String(config.ballRadius);
   forceInput.value = String(config.maxForce);
   massInput.value = String(config.mass);
@@ -208,53 +262,43 @@ btnDefaults.addEventListener('click', () => {
   turnInput.value = String(config.maxTurnRate);
   mutScaleInput.value = String(DEFAULT_EVOLUTION_OPTIONS.mutationScale);
   mutRateInput.value = String(DEFAULT_EVOLUTION_OPTIONS.mutationRate);
-  trainer.setConfig(config);
-  trainer.setMutation(
-    DEFAULT_EVOLUTION_OPTIONS.mutationRate,
-    DEFAULT_EVOLUTION_OPTIONS.mutationScale,
-  );
+  postToWorker({ type: 'setConfig', config });
+  postToWorker({
+    type: 'setMutation',
+    rate: DEFAULT_EVOLUTION_OPTIONS.mutationRate,
+    scale: DEFAULT_EVOLUTION_OPTIONS.mutationScale,
+  });
   applyPhysicsToDisplayBalls();
   resetDisplayBalls(true);
   updateControlLabels();
 });
 
 updateControlLabels();
-
-// Evaluate initial generation so stats aren't empty
-trainer.stepGeneration();
 updateStatsUI();
-renderChart(chartCtx, trainer.history);
+renderChart(chartCtx, history);
+
+// Initialize worker and start background training
+postToWorker({
+  type: 'init',
+  config,
+  mutationRate: Number(mutRateInput.value),
+  mutationScale: Number(mutScaleInput.value),
+});
+syncTurboState();
 
 function frame(): void {
-  const speed = speedSelect.value;
-
   if (running) {
-    if (speed === 'turbo') {
-      trainer.stepGeneration();
-      renderChart(chartCtx, trainer.history);
-      // Advance preview balls a few ticks per frame so we watch the evolving brain live
-      for (let s = 0; s < 2; s++) {
-        currentGap = stepSimulation(
-          displayBalls,
-          config,
-          trainer.bestGenome,
-          snapshot,
-          selectedBallIndex,
-        );
-      }
-    } else {
-      const steps = Number(speed);
-      for (let s = 0; s < steps; s++) {
-        currentGap = stepSimulation(
-          displayBalls,
-          config,
-          trainer.bestGenome,
-          snapshot,
-          selectedBallIndex,
-        );
-      }
+    const steps = speedSelect.value === '4' ? 4 : 1;
+    for (let s = 0; s < steps; s++) {
+      currentGap = stepSimulation(
+        displayBalls,
+        config,
+        bestGenome,
+        snapshot,
+        selectedBallIndex,
+      );
     }
-    updateStatsUI();
+    statNow.textContent = `${currentGap.toFixed(1)} px`;
   }
 
   renderSimulation(simCtx, displayBalls, config, toggleDebug.checked, selectedBallIndex);
