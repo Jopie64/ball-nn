@@ -64,8 +64,6 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
         mutationRate: msg.mutationRate,
         mutationScale: msg.mutationScale,
       });
-      // Compute initial generation immediately so stats aren't empty
-      trainer.stepGeneration();
       postResult();
       scheduleNext();
       break;
@@ -86,7 +84,6 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>) => {
       break;
     case 'reset':
       trainer.reset(msg.seed);
-      trainer.stepGeneration();
       postResult();
       break;
   }
