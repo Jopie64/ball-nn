@@ -2,7 +2,17 @@ import './style.css';
 import { DEFAULT_EVOLUTION_OPTIONS, GenerationStats } from './evolution';
 import { Genome, createActivationSnapshot, createRandomGenome } from './nn';
 import { renderChart, renderNetwork, renderSimulation } from './render';
-import { Ball, DEFAULT_CONFIG, SimConfig, createBalls, mulberry32, stepSimulation } from './sim';
+import {
+  Ball,
+  DEFAULT_CONFIG,
+  SimConfig,
+  SimMode,
+  TickMetrics,
+  createBalls,
+  createTagState,
+  mulberry32,
+  stepSimulation,
+} from './sim';
 import type { WorkerInMessage, WorkerOutMessage } from './trainer.worker';
 
 const simCanvas = document.getElementById('sim-canvas') as HTMLCanvasElement;
@@ -17,6 +27,12 @@ const btnNextGen = document.getElementById('btn-next-gen') as HTMLButtonElement;
 const btnNewLayout = document.getElementById('btn-new-layout') as HTMLButtonElement;
 const btnReset = document.getElementById('btn-reset') as HTMLButtonElement;
 const btnDefaults = document.getElementById('btn-defaults') as HTMLButtonElement;
+const modeSpreadBtn = document.getElementById('mode-spread') as HTMLButtonElement;
+const modeTagBtn = document.getElementById('mode-tag') as HTMLButtonElement;
+const modeSubtitle = document.getElementById('mode-subtitle') as HTMLParagraphElement;
+const taggerControl = document.getElementById('tagger-control') as HTMLLabelElement;
+const taggerInput = document.getElementById('tagger-input') as HTMLInputElement;
+const taggerVal = document.getElementById('tagger-val') as HTMLSpanElement;
 const speedSelect = document.getElementById('speed-select') as HTMLSelectElement;
 const toggleDebug = document.getElementById('toggle-debug') as HTMLInputElement;
 
@@ -40,23 +56,39 @@ const mutRateVal = document.getElementById('mut-rate-val') as HTMLSpanElement;
 const calcMaxSpeed = document.getElementById('calc-max-speed') as HTMLSpanElement;
 
 const statGen = document.getElementById('stat-gen') as HTMLSpanElement;
+const statBestLabel = document.getElementById('stat-best-label') as HTMLSpanElement;
+const statAvgLabel = document.getElementById('stat-avg-label') as HTMLSpanElement;
+const statNowLabel = document.getElementById('stat-now-label') as HTMLSpanElement;
 const statBest = document.getElementById('stat-best') as HTMLSpanElement;
 const statAvg = document.getElementById('stat-avg') as HTMLSpanElement;
 const statNow = document.getElementById('stat-now') as HTMLSpanElement;
+const chartLegend = document.getElementById('chart-legend') as HTMLDivElement;
 
 let config: SimConfig = { ...DEFAULT_CONFIG };
 let displaySeed = 12345;
 let displayBalls: Ball[] = createBalls(config, displaySeed);
+const displayTagState = createTagState();
+const displayMetrics: TickMetrics = {
+  meanGap: 0,
+  taggerProxSum: 0,
+  taggerTicks: 0,
+  runnerGapSum: 0,
+  runnerTicks: 0,
+  tagsThisTick: 0,
+};
+let totalTagsInGame = 0;
 let selectedBallIndex = 0;
 let currentGap = 0;
 let running = true;
 const snapshot = createActivationSnapshot();
 
-// Latest best genome received from the training Web Worker
+// Latest best genome(s) received from the training Web Worker
 let bestGenome: Genome = createRandomGenome(mulberry32(42));
+let bestTaggerGenome: Genome = createRandomGenome(mulberry32(1337));
 let generation = 0;
 let bestFitness = 0;
 let avgFitness = 0;
+let bestTaggerFitness = 0;
 let history: GenerationStats[] = [];
 
 const worker = new Worker(new URL('./trainer.worker.ts', import.meta.url), {
@@ -69,11 +101,17 @@ function postToWorker(msg: WorkerInMessage): void {
 
 worker.onmessage = (ev: MessageEvent<WorkerOutMessage>) => {
   const msg = ev.data;
-  if (msg.type === 'generation') {
+  if (msg.type === 'generation' && msg.mode === config.mode) {
     generation = msg.generation;
     bestFitness = msg.bestFitness;
     avgFitness = msg.avgFitness;
     bestGenome = { weights: msg.bestWeights };
+    if (msg.bestTaggerWeights) {
+      bestTaggerGenome = { weights: msg.bestTaggerWeights };
+    }
+    if (msg.bestTaggerFitness !== undefined) {
+      bestTaggerFitness = msg.bestTaggerFitness;
+    }
     history = msg.history;
     updateStatsUI();
     renderChart(chartCtx, history);
@@ -88,14 +126,55 @@ function syncTurboState(): void {
 }
 
 function updateSelectedTitle(): void {
-  nnTitle.textContent = `Brein van bal #${selectedBallIndex}`;
+  if (config.mode === 'tag') {
+    const b = displayBalls[selectedBallIndex];
+    const role = b && b.isTagger ? 'tikker' : 'vluchter';
+    nnTitle.textContent = `Brein van bal #${selectedBallIndex} · ${role}`;
+  } else {
+    nnTitle.textContent = `Brein van bal #${selectedBallIndex}`;
+  }
 }
 
 function updateStatsUI(): void {
   statGen.textContent = String(generation);
-  statBest.textContent = `${bestFitness.toFixed(1)} px`;
-  statAvg.textContent = `${avgFitness.toFixed(1)} px`;
-  statNow.textContent = `${currentGap.toFixed(1)} px`;
+  if (config.mode === 'tag') {
+    statBestLabel.textContent = 'Beste vluchter';
+    statAvgLabel.textContent = 'Beste tikker';
+    statNowLabel.textContent = 'Tikken (dit spel)';
+    statBest.textContent = bestFitness.toFixed(1);
+    statAvg.textContent = bestTaggerFitness.toFixed(1);
+    statNow.textContent = String(totalTagsInGame);
+  } else {
+    statBestLabel.textContent = 'Beste fitness';
+    statAvgLabel.textContent = 'Gem. fitness';
+    statNowLabel.textContent = 'Huidige afstand';
+    statBest.textContent = `${bestFitness.toFixed(1)} px`;
+    statAvg.textContent = `${avgFitness.toFixed(1)} px`;
+    statNow.textContent = `${currentGap.toFixed(1)} px`;
+  }
+}
+
+function updateModeUI(): void {
+  const isTag = config.mode === 'tag';
+  modeSpreadBtn.classList.toggle('active', !isTag);
+  modeTagBtn.classList.toggle('active', isTag);
+  taggerControl.classList.toggle('hidden', !isTag);
+  modeSubtitle.textContent = isTag
+    ? 'Co-evolutie: rode tikkers jagen op blauwe vluchters. Bij aanraking wisselen ze van rol (zonder kettingreactie).'
+    : 'Gedeeld klein neuraal netwerk — doel: zo ver mogelijk bij de dichtstbijzijnde buur vandaan blijven.';
+  chartLegend.innerHTML = isTag
+    ? '<span class="leg-best">■ Vluchter</span><span class="leg-tagger">■ Tikker</span>'
+    : '<span class="leg-best">■ Beste</span><span class="leg-avg">■ Gemiddeld</span>';
+  updateSelectedTitle();
+  updateStatsUI();
+}
+
+function switchMode(newMode: SimMode): void {
+  if (config.mode === newMode) return;
+  config = { ...config, mode: newMode };
+  updateModeUI();
+  resetDisplayBalls(true);
+  postToWorker({ type: 'setMode', mode: newMode, config });
 }
 
 function resetDisplayBalls(newSeed = false): void {
@@ -103,10 +182,14 @@ function resetDisplayBalls(newSeed = false): void {
     displaySeed = Math.floor(Math.random() * 0xffffffff);
   }
   displayBalls = createBalls(config, displaySeed);
+  displayTagState.prevContacts.clear();
+  displayTagState.currContacts.clear();
+  displayTagState.swappedThisTick.clear();
+  totalTagsInGame = 0;
   if (selectedBallIndex >= displayBalls.length) {
     selectedBallIndex = 0;
-    updateSelectedTitle();
   }
+  updateSelectedTitle();
 }
 
 simCanvas.addEventListener('click', (ev) => {
@@ -162,6 +245,15 @@ function updateControlLabels(): void {
   }
   ballCountInput.value = String(config.ballCount);
   ballCountNum.value = String(config.ballCount);
+
+  const maxTaggers = Math.max(1, config.ballCount - 1);
+  taggerInput.max = String(maxTaggers);
+  const clampedTaggers = Math.max(1, Math.min(maxTaggers, config.taggerCount));
+  config.taggerCount = clampedTaggers;
+  taggerInput.value = String(clampedTaggers);
+  const pct = Math.round((clampedTaggers / config.ballCount) * 100);
+  taggerVal.textContent = `${clampedTaggers} (${pct}%)`;
+
   radiusVal.textContent = `${config.ballRadius} px`;
   forceVal.textContent = String(config.maxForce);
   massVal.textContent = config.mass.toFixed(1);
@@ -186,11 +278,23 @@ function setBallCount(raw: number, fromNumberInput: boolean): void {
     // Let the number input control the slider's maximum directly (no artificial cap at 100)
     ballCountInput.max = String(clamped);
   }
-  config = { ...config, ballCount: clamped };
+  // Keep tagger ratio near 50% if it was clamped out of bounds
+  const nextTaggers = Math.max(1, Math.min(clamped - 1, Math.round(clamped * 0.5)));
+  config = { ...config, ballCount: clamped, taggerCount: nextTaggers };
   postToWorker({ type: 'setConfig', config });
   updateControlLabels();
   resetDisplayBalls(true);
 }
+
+modeSpreadBtn.addEventListener('click', () => switchMode('spread'));
+modeTagBtn.addEventListener('click', () => switchMode('tag'));
+
+taggerInput.addEventListener('input', () => {
+  config = { ...config, taggerCount: Number(taggerInput.value) };
+  postToWorker({ type: 'setConfig', config });
+  updateControlLabels();
+  resetDisplayBalls(true);
+});
 
 ballCountInput.addEventListener('input', () => {
   setBallCount(Number(ballCountInput.value), false);
@@ -251,7 +355,7 @@ mutRateInput.addEventListener('input', () => {
 });
 
 btnDefaults.addEventListener('click', () => {
-  config = { ...DEFAULT_CONFIG };
+  config = { ...DEFAULT_CONFIG, mode: config.mode };
   ballCountInput.max = '100';
   ballCountInput.value = String(config.ballCount);
   ballCountNum.value = String(config.ballCount);
@@ -274,7 +378,7 @@ btnDefaults.addEventListener('click', () => {
 });
 
 updateControlLabels();
-updateStatsUI();
+updateModeUI();
 renderChart(chartCtx, history);
 
 // Initialize worker and start background training
@@ -289,6 +393,8 @@ syncTurboState();
 function frame(): void {
   if (running) {
     const steps = speedSelect.value === '4' ? 4 : 1;
+    let roleChanged = false;
+    const prevSelectedIsTagger = displayBalls[selectedBallIndex]?.isTagger;
     for (let s = 0; s < steps; s++) {
       currentGap = stepSimulation(
         displayBalls,
@@ -296,9 +402,21 @@ function frame(): void {
         bestGenome,
         snapshot,
         selectedBallIndex,
+        bestTaggerGenome,
+        displayTagState,
+        displayMetrics,
       );
+      if (config.mode === 'tag') {
+        totalTagsInGame += displayMetrics.tagsThisTick;
+      }
     }
-    statNow.textContent = `${currentGap.toFixed(1)} px`;
+    if (config.mode === 'tag') {
+      roleChanged = displayBalls[selectedBallIndex]?.isTagger !== prevSelectedIsTagger;
+      if (roleChanged) updateSelectedTitle();
+      statNow.textContent = String(totalTagsInGame);
+    } else {
+      statNow.textContent = `${currentGap.toFixed(1)} px`;
+    }
   }
 
   renderSimulation(simCtx, displayBalls, config, toggleDebug.checked, selectedBallIndex);

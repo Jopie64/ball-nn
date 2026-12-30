@@ -10,10 +10,15 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
+export type SimMode = 'spread' | 'tag';
+
 export interface SimConfig {
+  mode: SimMode;
   width: number;
   height: number;
   ballCount: number;
+  /** Number of taggers in 'tag' mode (clamped to [1, ballCount - 1]) */
+  taggerCount: number;
   ballRadius: number;
   mass: number;
   /** Maximum thrust force in px·mass / s² */
@@ -31,9 +36,11 @@ export interface SimConfig {
 }
 
 export const DEFAULT_CONFIG: SimConfig = {
+  mode: 'spread',
   width: 720,
   height: 540,
   ballCount: 6,
+  taggerCount: 3,
   ballRadius: 18,
   mass: 1,
   maxForce: 480,
@@ -54,12 +61,36 @@ export interface Ball {
   mass: number;
   thrust: number;
   turn: number;
+  isTagger: boolean;
   nearestIndex: number;
   /** Center-to-center distance minus both radii (surface gap, >= 0) */
   nearestGap: number;
   /** Nearest wall gap (distance from edge to wall) */
   wallGap: number;
   color: string;
+}
+
+export interface TagState {
+  prevContacts: Set<number>;
+  currContacts: Set<number>;
+  swappedThisTick: Set<number>;
+}
+
+export function createTagState(): TagState {
+  return {
+    prevContacts: new Set<number>(),
+    currContacts: new Set<number>(),
+    swappedThisTick: new Set<number>(),
+  };
+}
+
+export interface TickMetrics {
+  meanGap: number;
+  taggerProxSum: number;
+  taggerTicks: number;
+  runnerGapSum: number;
+  runnerTicks: number;
+  tagsThisTick: number;
 }
 
 const BALL_PALETTE = [
@@ -81,6 +112,11 @@ export function createBalls(config: SimConfig, seed: number): Ball[] {
   const rng = mulberry32(seed);
   const balls: Ball[] = [];
   const margin = config.ballRadius + 12;
+
+  const clampedTaggers =
+    config.mode === 'tag' && config.ballCount >= 2
+      ? Math.max(1, Math.min(config.ballCount - 1, config.taggerCount))
+      : 0;
 
   for (let i = 0; i < config.ballCount; i++) {
     let x = config.width * 0.5;
@@ -115,6 +151,7 @@ export function createBalls(config: SimConfig, seed: number): Ball[] {
       mass: config.mass,
       thrust: 0,
       turn: 0,
+      isTagger: i < clampedTaggers,
       nearestIndex: -1,
       nearestGap: 0,
       wallGap: 0,
@@ -128,6 +165,7 @@ export function createBalls(config: SimConfig, seed: number): Ball[] {
 
 function updateNearestMetrics(balls: Ball[], config: SimConfig): void {
   const n = balls.length;
+  const tagMode = config.mode === 'tag';
   for (let i = 0; i < n; i++) {
     const a = balls[i];
     let bestIdx = -1;
@@ -136,6 +174,7 @@ function updateNearestMetrics(balls: Ball[], config: SimConfig): void {
     for (let j = 0; j < n; j++) {
       if (i === j) continue;
       const b = balls[j];
+      if (tagMode && b.isTagger === a.isTagger) continue;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const dist = Math.hypot(dx, dy);
@@ -220,8 +259,12 @@ export function stepSimulation(
   genome: Parameters<typeof forward>[0],
   snapshot?: ActivationSnapshot,
   selectedIndex = 0,
+  taggerGenome?: Parameters<typeof forward>[0],
+  tagState?: TagState,
+  outMetrics?: TickMetrics,
 ): number {
-  const { dt, maxForce, drag, maxTurnRate, restitution, width, height } = config;
+  const { dt, maxForce, drag, maxTurnRate, restitution, width, height, mode } = config;
+  const tagMode = mode === 'tag' && !!taggerGenome;
   const n = balls.length;
 
   // 1. Sense & think (simultaneous using current tick state)
@@ -230,9 +273,10 @@ export function stepSimulation(
     const isSnap = snapshot && i === selectedIndex;
     const inp = isSnap ? snapshot.inputs : scratchInputs;
     computeInputs(ball, balls, config, inp);
+    const activeGenome = tagMode && ball.isTagger ? taggerGenome! : genome;
     const [thrust, turn] = isSnap
-      ? forward(genome, inp, snapshot.hidden, snapshot.outputs)
-      : forward(genome, inp);
+      ? forward(activeGenome, inp, snapshot.hidden, snapshot.outputs)
+      : forward(activeGenome, inp);
     ball.thrust = thrust;
     ball.turn = turn;
   }
@@ -250,7 +294,13 @@ export function stepSimulation(
     b.y += b.vy * dt;
   }
 
-  // 3. Ball-ball overlap separation & elastic impulse
+  // 3. Ball-ball overlap separation, elastic impulse & edge-triggered tag role swap
+  let tagsThisTick = 0;
+  if (tagMode && tagState) {
+    tagState.currContacts.clear();
+    tagState.swappedThisTick.clear();
+  }
+
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
       const a = balls[i];
@@ -259,6 +309,24 @@ export function stepSimulation(
       const dy = b.y - a.y;
       const minDist = a.radius + b.radius;
       const distSq = dx * dx + dy * dy;
+
+      // Slight contact tolerance so resting/touching pairs don't flicker
+      if (tagMode && tagState && distSq <= (minDist + 1.5) * (minDist + 1.5)) {
+        const pairKey = i * 65536 + j;
+        tagState.currContacts.add(pairKey);
+        if (
+          a.isTagger !== b.isTagger &&
+          !tagState.prevContacts.has(pairKey) &&
+          !tagState.swappedThisTick.has(i) &&
+          !tagState.swappedThisTick.has(j)
+        ) {
+          a.isTagger = !a.isTagger;
+          b.isTagger = !b.isTagger;
+          tagState.swappedThisTick.add(i);
+          tagState.swappedThisTick.add(j);
+          tagsThisTick++;
+        }
+      }
 
       if (distSq < minDist * minDist) {
         let dist = Math.sqrt(distSq);
@@ -296,6 +364,12 @@ export function stepSimulation(
     }
   }
 
+  if (tagMode && tagState) {
+    const tmp = tagState.prevContacts;
+    tagState.prevContacts = tagState.currContacts;
+    tagState.currContacts = tmp;
+  }
+
   // 4. Keep balls strictly inside field boundaries
   for (let i = 0; i < n; i++) {
     const b = balls[i];
@@ -320,10 +394,34 @@ export function stepSimulation(
   if (n < 2) return 0;
 
   let gapSum = 0;
+  let taggerProxSum = 0;
+  let taggerTicks = 0;
+  let runnerGapSum = 0;
+  let runnerTicks = 0;
+  const maxRef = Math.hypot(width, height) * 0.6;
+
   for (let i = 0; i < n; i++) {
-    gapSum += balls[i].nearestGap;
+    const b = balls[i];
+    gapSum += b.nearestGap;
+    if (b.isTagger) {
+      taggerProxSum += Math.max(0, maxRef - b.nearestGap);
+      taggerTicks++;
+    } else {
+      runnerGapSum += b.nearestGap;
+      runnerTicks++;
+    }
   }
-  return gapSum / n;
+
+  const meanGap = gapSum / n;
+  if (outMetrics) {
+    outMetrics.meanGap = meanGap;
+    outMetrics.taggerProxSum = taggerProxSum;
+    outMetrics.taggerTicks = taggerTicks;
+    outMetrics.runnerGapSum = runnerGapSum;
+    outMetrics.runnerTicks = runnerTicks;
+    outMetrics.tagsThisTick = tagsThisTick;
+  }
+  return meanGap;
 }
 
 export function evaluateGenome(
@@ -341,4 +439,66 @@ export function evaluateGenome(
     total += episodeSum / config.episodeTicks;
   }
   return total / seeds.length;
+}
+
+export function evaluateTagPair(
+  runnerGenome: Parameters<typeof forward>[0],
+  taggerGenome: Parameters<typeof forward>[0],
+  config: SimConfig,
+  seeds: readonly number[],
+): { runnerFitness: number; taggerFitness: number } {
+  const tagState = createTagState();
+  const metrics: TickMetrics = {
+    meanGap: 0,
+    taggerProxSum: 0,
+    taggerTicks: 0,
+    runnerGapSum: 0,
+    runnerTicks: 0,
+    tagsThisTick: 0,
+  };
+
+  let runnerTotal = 0;
+  let taggerTotal = 0;
+  const tagBonusPerEvent = 120 / Math.max(1, config.ballCount);
+
+  for (const seed of seeds) {
+    const balls = createBalls(config, seed);
+    tagState.prevContacts.clear();
+    tagState.currContacts.clear();
+    tagState.swappedThisTick.clear();
+
+    let tProxSum = 0;
+    let tTicks = 0;
+    let rGapSum = 0;
+    let rTicks = 0;
+    let tags = 0;
+
+    for (let t = 0; t < config.episodeTicks; t++) {
+      stepSimulation(
+        balls,
+        config,
+        runnerGenome,
+        undefined,
+        0,
+        taggerGenome,
+        tagState,
+        metrics,
+      );
+      tProxSum += metrics.taggerProxSum;
+      tTicks += metrics.taggerTicks;
+      rGapSum += metrics.runnerGapSum;
+      rTicks += metrics.runnerTicks;
+      tags += metrics.tagsThisTick;
+    }
+
+    const rAvg = rTicks > 0 ? rGapSum / rTicks : 0;
+    const tAvg = tTicks > 0 ? tProxSum / tTicks : 0;
+    runnerTotal += rAvg - tags * tagBonusPerEvent;
+    taggerTotal += tAvg + tags * tagBonusPerEvent;
+  }
+
+  return {
+    runnerFitness: runnerTotal / seeds.length,
+    taggerFitness: taggerTotal / seeds.length,
+  };
 }

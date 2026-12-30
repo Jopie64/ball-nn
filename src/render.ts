@@ -74,11 +74,16 @@ export function renderSimulation(
       ctx.stroke();
     }
 
-    // Body — uniform color, subtle highlight tint for selected ball
+    // Body — uniform color per role, subtle highlight tint for selected ball
     const isSelected = i === selectedIndex;
+    const isTagger = config.mode === 'tag' && b.isTagger;
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
-    ctx.fillStyle = isSelected ? '#7dd3fc' : '#38bdf8';
+    if (isTagger) {
+      ctx.fillStyle = isSelected ? '#fca5a5' : '#ef4444';
+    } else {
+      ctx.fillStyle = isSelected ? '#7dd3fc' : '#38bdf8';
+    }
     ctx.fill();
 
     ctx.lineWidth = isSelected ? 2.5 : 1.5;
@@ -136,38 +141,49 @@ export function renderChart(
     return;
   }
 
+  let minVal = 0;
   let maxVal = 50;
   for (const h of history) {
     if (h.best > maxVal) maxVal = h.best;
+    if (h.taggerBest !== undefined && h.taggerBest > maxVal) maxVal = h.taggerBest;
+    if (h.best < minVal) minVal = h.best;
+    if (h.avg < minVal) minVal = h.avg;
+    if (h.taggerBest !== undefined && h.taggerBest < minVal) minVal = h.taggerBest;
   }
   maxVal = Math.ceil(maxVal / 25) * 25;
+  minVal = Math.floor(minVal / 25) * 25;
+  const range = Math.max(25, maxVal - minVal);
 
   const toX = (i: number) =>
     history.length === 1
       ? padL + plotW * 0.5
       : padL + (i / (history.length - 1)) * plotW;
-  const toY = (v: number) => padT + plotH - (v / maxVal) * plotH;
+  const toY = (v: number) => padT + plotH - ((v - minVal) / range) * plotH;
 
   // Y labels
   ctx.fillStyle = '#94a3b8';
   ctx.font = '10px system-ui, sans-serif';
   ctx.textAlign = 'right';
   ctx.fillText(`${maxVal}`, padL - 4, padT + 8);
-  ctx.fillText('0', padL - 4, padT + plotH);
+  ctx.fillText(`${minVal}`, padL - 4, padT + plotH);
 
-  // Avg line
-  ctx.strokeStyle = '#94a3b8';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  history.forEach((h, i) => {
-    const x = toX(i);
-    const y = toY(h.avg);
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
-  ctx.stroke();
+  const hasTagger = history.some((h) => h.taggerBest !== undefined);
 
-  // Best line
+  if (!hasTagger) {
+    // Avg line in spread mode
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    history.forEach((h, i) => {
+      const x = toX(i);
+      const y = toY(h.avg);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  // Best / runner line
   ctx.strokeStyle = '#38bdf8';
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -178,6 +194,26 @@ export function renderChart(
     else ctx.lineTo(x, y);
   });
   ctx.stroke();
+
+  // Tagger best line in tag mode
+  if (hasTagger) {
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let started = false;
+    history.forEach((h, i) => {
+      if (h.taggerBest === undefined) return;
+      const x = toX(i);
+      const y = toY(h.taggerBest);
+      if (!started) {
+        ctx.moveTo(x, y);
+        started = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    });
+    ctx.stroke();
+  }
 }
 
 function activationColor(v: number): string {

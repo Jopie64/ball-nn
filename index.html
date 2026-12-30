@@ -8,10 +8,18 @@
   <body>
     <div id="app">
       <header>
-        <h1>Ball NN <span class="badge">neuro-evolutie</span></h1>
-        <p class="subtitle">
-          Gedeeld klein neuraal netwerk — doel: zo ver mogelijk bij de dichtstbijzijnde buur vandaan blijven.
-        </p>
+        <div class="header-row">
+          <div>
+            <h1>Ball NN <span class="badge">neuro-evolutie</span></h1>
+            <p id="mode-subtitle" class="subtitle">
+              Gedeeld klein neuraal netwerk — doel: zo ver mogelijk bij de dichtstbijzijnde buur vandaan blijven.
+            </p>
+          </div>
+          <div class="mode-switch" role="group" aria-label="Modus">
+            <button id="mode-spread" class="mode-btn active">Verspreiden</button>
+            <button id="mode-tag" class="mode-btn">Tikkertje</button>
+          </div>
+        </div>
       </header>
 
       <main>
@@ -57,6 +65,10 @@
                 </span>
                 <input id="ball-count" type="range" min="2" max="100" step="1" value="6" />
               </div>
+              <label id="tagger-control" class="slider-item hidden">
+                <span>Tikkers <strong id="tagger-val">3 (50%)</strong></span>
+                <input id="tagger-input" type="range" min="1" max="5" step="1" value="3" />
+              </label>
               <label class="slider-item">
                 <span>Grootte (radius) <strong id="radius-val">18 px</strong></span>
                 <input id="radius-input" type="range" min="8" max="36" step="1" value="18" />
@@ -96,15 +108,15 @@
               <span id="stat-gen" class="stat-value">0</span>
             </div>
             <div class="stat">
-              <span class="stat-label">Beste fitness</span>
+              <span id="stat-best-label" class="stat-label">Beste fitness</span>
               <span id="stat-best" class="stat-value">0.0 px</span>
             </div>
             <div class="stat">
-              <span class="stat-label">Gem. fitness</span>
+              <span id="stat-avg-label" class="stat-label">Gem. fitness</span>
               <span id="stat-avg" class="stat-value">0.0 px</span>
             </div>
             <div class="stat">
-              <span class="stat-label">Huidige afstand</span>
+              <span id="stat-now-label" class="stat-label">Huidige afstand</span>
               <span id="stat-now" class="stat-value">0.0 px</span>
             </div>
           </div>
@@ -112,7 +124,7 @@
           <div class="card">
             <h2>Fitness per generatie</h2>
             <canvas id="chart-canvas" width="320" height="140"></canvas>
-            <div class="legend">
+            <div id="chart-legend" class="legend">
               <span class="leg-best">■ Beste</span>
               <span class="leg-avg">■ Gemiddeld</span>
             </div>
