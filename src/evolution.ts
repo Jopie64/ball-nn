@@ -55,6 +55,10 @@ export class Trainer {
     this.config = config;
   }
 
+  public setMutation(rate: number, scale: number): void {
+    this.options = { ...this.options, mutationRate: rate, mutationScale: scale };
+  }
+
   public reset(seed = Date.now()): void {
     this.rng = mulberry32(seed);
     this.population = Array.from({ length: this.options.populationSize }, () =>

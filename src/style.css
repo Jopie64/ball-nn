@@ -148,6 +148,71 @@ button.danger {
   cursor: pointer;
 }
 
+.sliders-card {
+  margin-top: 12px;
+}
+
+.sliders-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sliders-header h2 {
+  margin: 0;
+}
+
+.sliders-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.sliders-meta strong {
+  color: var(--accent);
+}
+
+button.small {
+  padding: 4px 10px;
+  font-size: 0.78rem;
+}
+
+.sliders-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px 14px;
+}
+
+.slider-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.slider-item span {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.slider-item strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.slider-item input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .panel {
   display: flex;
   flex-direction: column;
