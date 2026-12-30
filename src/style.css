@@ -213,6 +213,33 @@ button.small {
   cursor: pointer;
 }
 
+.num-input {
+  width: 56px;
+  background: #1e293b;
+  color: var(--text);
+  border: 1px solid #334155;
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: right;
+}
+
+.num-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+#sim-canvas {
+  cursor: pointer;
+}
+
+.hint {
+  margin: 6px 0 0;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
 .panel {
   display: flex;
   flex-direction: column;

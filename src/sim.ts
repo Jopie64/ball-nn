@@ -219,6 +219,7 @@ export function stepSimulation(
   config: SimConfig,
   genome: Parameters<typeof forward>[0],
   snapshot?: ActivationSnapshot,
+  selectedIndex = 0,
 ): number {
   const { dt, maxForce, drag, maxTurnRate, restitution, width, height } = config;
   const n = balls.length;
@@ -226,7 +227,7 @@ export function stepSimulation(
   // 1. Sense & think (simultaneous using current tick state)
   for (let i = 0; i < n; i++) {
     const ball = balls[i];
-    const isSnap = snapshot && i === 0;
+    const isSnap = snapshot && i === selectedIndex;
     const inp = isSnap ? snapshot.inputs : scratchInputs;
     computeInputs(ball, balls, config, inp);
     const [thrust, turn] = isSnap

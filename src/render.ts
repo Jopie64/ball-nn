@@ -14,6 +14,7 @@ export function renderSimulation(
   balls: Ball[],
   config: SimConfig,
   showDebug: boolean,
+  selectedIndex = 0,
 ): void {
   const { width, height } = config;
 
@@ -73,15 +74,15 @@ export function renderSimulation(
       ctx.stroke();
     }
 
-    // Body
+    // Body — uniform color, subtle highlight tint for selected ball
+    const isSelected = i === selectedIndex;
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
-    ctx.fillStyle = b.color;
+    ctx.fillStyle = isSelected ? '#7dd3fc' : '#38bdf8';
     ctx.fill();
 
-    // Highlight ball #0 so user can track it with the NN panel
-    ctx.lineWidth = i === 0 ? 2.5 : 1.5;
-    ctx.strokeStyle = i === 0 ? '#ffffff' : 'rgba(15, 23, 42, 0.65)';
+    ctx.lineWidth = isSelected ? 2.5 : 1.5;
+    ctx.strokeStyle = isSelected ? '#ffffff' : 'rgba(15, 23, 42, 0.65)';
     ctx.stroke();
 
     // Eye showing look direction

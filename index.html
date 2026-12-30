@@ -23,7 +23,7 @@
           <div class="controls">
             <button id="btn-play" class="primary">Pauze</button>
             <button id="btn-next-gen">+1 generatie</button>
-            <button id="btn-new-layout">Nieuwe startposities</button>
+            <button id="btn-new-layout">Reset spel</button>
             <button id="btn-reset" class="danger">Reset brein</button>
 
             <div class="control-group">
@@ -50,10 +50,13 @@
               </div>
             </div>
             <div class="sliders-grid">
-              <label class="slider-item">
-                <span>Ballen <strong id="ball-count-val">6</strong></span>
-                <input id="ball-count" type="range" min="2" max="12" step="1" value="6" />
-              </label>
+              <div class="slider-item">
+                <span>
+                  Ballen
+                  <input id="ball-count-num" class="num-input" type="number" min="2" max="100" step="1" value="6" />
+                </span>
+                <input id="ball-count" type="range" min="2" max="100" step="1" value="6" />
+              </div>
               <label class="slider-item">
                 <span>Grootte (radius) <strong id="radius-val">18 px</strong></span>
                 <input id="radius-input" type="range" min="8" max="36" step="1" value="18" />
@@ -116,8 +119,9 @@
           </div>
 
           <div class="card">
-            <h2>Brein van bal #0</h2>
+            <h2 id="nn-title">Brein van bal #0</h2>
             <canvas id="nn-canvas" width="320" height="200"></canvas>
+            <p class="hint">Klik op een bal in het veld om diens netwerk te zien.</p>
           </div>
 
           <div class="card help">

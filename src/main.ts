@@ -20,7 +20,8 @@ const speedSelect = document.getElementById('speed-select') as HTMLSelectElement
 const toggleDebug = document.getElementById('toggle-debug') as HTMLInputElement;
 
 const ballCountInput = document.getElementById('ball-count') as HTMLInputElement;
-const ballCountVal = document.getElementById('ball-count-val') as HTMLSpanElement;
+const ballCountNum = document.getElementById('ball-count-num') as HTMLInputElement;
+const nnTitle = document.getElementById('nn-title') as HTMLHeadingElement;
 const radiusInput = document.getElementById('radius-input') as HTMLInputElement;
 const radiusVal = document.getElementById('radius-val') as HTMLSpanElement;
 const forceInput = document.getElementById('force-input') as HTMLInputElement;
@@ -46,10 +47,14 @@ let config: SimConfig = { ...DEFAULT_CONFIG };
 const trainer = new Trainer(config);
 let displaySeed = 12345;
 let displayBalls: Ball[] = createBalls(config, displaySeed);
-let displayTick = 0;
+let selectedBallIndex = 0;
 let currentGap = 0;
 let running = true;
 const snapshot = createActivationSnapshot();
+
+function updateSelectedTitle(): void {
+  nnTitle.textContent = `Brein van bal #${selectedBallIndex}`;
+}
 
 function updateStatsUI(): void {
   statGen.textContent = String(trainer.generation);
@@ -63,8 +68,34 @@ function resetDisplayBalls(newSeed = false): void {
     displaySeed = Math.floor(Math.random() * 0xffffffff);
   }
   displayBalls = createBalls(config, displaySeed);
-  displayTick = 0;
+  if (selectedBallIndex >= displayBalls.length) {
+    selectedBallIndex = 0;
+    updateSelectedTitle();
+  }
 }
+
+simCanvas.addEventListener('click', (ev) => {
+  const rect = simCanvas.getBoundingClientRect();
+  const scaleX = simCanvas.width / rect.width;
+  const scaleY = simCanvas.height / rect.height;
+  const mx = (ev.clientX - rect.left) * scaleX;
+  const my = (ev.clientY - rect.top) * scaleY;
+
+  let hitIdx = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < displayBalls.length; i++) {
+    const b = displayBalls[i];
+    const d = Math.hypot(mx - b.x, my - b.y);
+    if (d <= b.radius + 6 && d < bestDist) {
+      bestDist = d;
+      hitIdx = i;
+    }
+  }
+  if (hitIdx >= 0) {
+    selectedBallIndex = hitIdx;
+    updateSelectedTitle();
+  }
+});
 
 btnPlay.addEventListener('click', () => {
   running = !running;
@@ -73,7 +104,6 @@ btnPlay.addEventListener('click', () => {
 
 btnNextGen.addEventListener('click', () => {
   trainer.stepGeneration();
-  resetDisplayBalls(false);
   updateStatsUI();
   renderChart(chartCtx, trainer.history);
 });
@@ -90,7 +120,8 @@ btnReset.addEventListener('click', () => {
 });
 
 function updateControlLabels(): void {
-  ballCountVal.textContent = String(config.ballCount);
+  ballCountInput.value = String(config.ballCount);
+  ballCountNum.value = String(config.ballCount);
   radiusVal.textContent = `${config.ballRadius} px`;
   forceVal.textContent = String(config.maxForce);
   massVal.textContent = config.mass.toFixed(1);
@@ -109,11 +140,20 @@ function applyPhysicsToDisplayBalls(): void {
   }
 }
 
-ballCountInput.addEventListener('input', () => {
-  config = { ...config, ballCount: Number(ballCountInput.value) };
+function setBallCount(raw: number): void {
+  const clamped = Math.max(2, Math.min(100, Math.round(raw || 2)));
+  config = { ...config, ballCount: clamped };
   trainer.setConfig(config);
   updateControlLabels();
   resetDisplayBalls(true);
+}
+
+ballCountInput.addEventListener('input', () => {
+  setBallCount(Number(ballCountInput.value));
+});
+
+ballCountNum.addEventListener('change', () => {
+  setBallCount(Number(ballCountNum.value));
 });
 
 radiusInput.addEventListener('input', () => {
@@ -194,26 +234,30 @@ function frame(): void {
       renderChart(chartCtx, trainer.history);
       // Advance preview balls a few ticks per frame so we watch the evolving brain live
       for (let s = 0; s < 2; s++) {
-        currentGap = stepSimulation(displayBalls, config, trainer.bestGenome, snapshot);
-        displayTick++;
-        if (displayTick >= config.episodeTicks) {
-          resetDisplayBalls(true);
-        }
+        currentGap = stepSimulation(
+          displayBalls,
+          config,
+          trainer.bestGenome,
+          snapshot,
+          selectedBallIndex,
+        );
       }
     } else {
       const steps = Number(speed);
       for (let s = 0; s < steps; s++) {
-        currentGap = stepSimulation(displayBalls, config, trainer.bestGenome, snapshot);
-        displayTick++;
-        if (displayTick >= config.episodeTicks) {
-          resetDisplayBalls(true);
-        }
+        currentGap = stepSimulation(
+          displayBalls,
+          config,
+          trainer.bestGenome,
+          snapshot,
+          selectedBallIndex,
+        );
       }
     }
     updateStatsUI();
   }
 
-  renderSimulation(simCtx, displayBalls, config, toggleDebug.checked);
+  renderSimulation(simCtx, displayBalls, config, toggleDebug.checked, selectedBallIndex);
   renderNetwork(nnCtx, snapshot);
 
   requestAnimationFrame(frame);
