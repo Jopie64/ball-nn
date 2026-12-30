@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ball NN — Neuro-evolutie Sandbox</title>
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <h1>Ball NN <span class="badge">neuro-evolutie</span></h1>
+        <p class="subtitle">
+          Gedeeld klein neuraal netwerk — doel: zo ver mogelijk bij de dichtstbijzijnde buur vandaan blijven.
+        </p>
+      </header>
+
+      <main>
+        <section class="stage">
+          <div class="canvas-wrap">
+            <canvas id="sim-canvas" width="720" height="540"></canvas>
+          </div>
+
+          <div class="controls">
+            <button id="btn-play" class="primary">Pauze</button>
+            <button id="btn-next-gen">+1 generatie</button>
+            <button id="btn-new-layout">Nieuwe startposities</button>
+            <button id="btn-reset" class="danger">Reset</button>
+
+            <div class="control-group">
+              <label for="speed-select">Snelheid</label>
+              <select id="speed-select">
+                <option value="1">1× (kijken)</option>
+                <option value="4">4×</option>
+                <option value="turbo" selected>Turbo (trainen)</option>
+              </select>
+            </div>
+
+            <div class="control-group">
+              <label for="ball-count">Ballen: <span id="ball-count-val">6</span></label>
+              <input id="ball-count" type="range" min="2" max="12" value="6" />
+            </div>
+
+            <label class="checkbox">
+              <input id="toggle-debug" type="checkbox" checked />
+              Debug-lijntjes
+            </label>
+          </div>
+        </section>
+
+        <aside class="panel">
+          <div class="stats">
+            <div class="stat">
+              <span class="stat-label">Generatie</span>
+              <span id="stat-gen" class="stat-value">0</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Beste fitness</span>
+              <span id="stat-best" class="stat-value">0.0 px</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Gem. fitness</span>
+              <span id="stat-avg" class="stat-value">0.0 px</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Huidige afstand</span>
+              <span id="stat-now" class="stat-value">0.0 px</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Fitness per generatie</h2>
+            <canvas id="chart-canvas" width="320" height="140"></canvas>
+            <div class="legend">
+              <span class="leg-best">■ Beste</span>
+              <span class="leg-avg">■ Gemiddeld</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Brein van bal #0</h2>
+            <canvas id="nn-canvas" width="320" height="200"></canvas>
+          </div>
+
+          <div class="card help">
+            <h2>Architectuur</h2>
+            <ul>
+              <li><strong>Inputs (7):</strong> relatieve hoek (sin/cos) + nabijheid dichtstbijzijnde bal, relatieve hoek (sin/cos) + nabijheid dichtstbijzijnde muur, voorwaartse snelheid.</li>
+              <li><strong>Hidden (10):</strong> <code>tanh</code>-activatie.</li>
+              <li><strong>Outputs (2):</strong> <code>thrust</code> (vooruit/achteruit) &amp; <code>turn</code> (draaisnelheid).</li>
+              <li><strong>Fysica:</strong> massa, lineaire weerstand (max snelheid = F / (m·k)), elastische botsing + overlap-resolutie.</li>
+            </ul>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
